@@ -38,7 +38,11 @@ and an editor with autosave.
 
 ## Install
 
-Needs macOS 14 or later and the Xcode command line tools (Swift 5.10+).
+**[Download Diffboard.dmg](https://github.com/amelki/diffboard/releases/latest/download/Diffboard.dmg)**,
+open it and drag Diffboard to Applications. Universal (Apple Silicon and Intel), signed and
+notarized; needs macOS 14 or later. More on [neuronik.io/diffboard](https://neuronik.io/diffboard).
+
+To build it yourself instead, you need the Xcode command line tools (Swift 5.10+):
 
 ```bash
 git clone https://github.com/amelki/diffboard.git
@@ -107,6 +111,7 @@ swift build                               # debug build
 .build/debug/Diffboard --test-security    # a hostile repo: no command run, no huge read, no write outside
 scripts/demo/make-demo.sh ~/diffboard-demo   # fake repos and sessions (the screenshots)
 scripts/demo/run-demo.sh ~/diffboard-demo
+scripts/release.sh 0.2.0                  # signed, notarized DMG + GitHub release (Developer ID needed)
 ```
 
 ## License
