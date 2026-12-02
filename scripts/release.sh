@@ -40,18 +40,23 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-# Disk image with the drag-to-Applications layout.
-create-dmg \
-  --volname "Diffboard" \
-  --window-pos 200 120 \
-  --window-size 600 360 \
-  --icon-size 110 \
-  --icon "Diffboard.app" 160 170 \
-  --app-drop-link 440 170 \
-  --hide-extension "Diffboard.app" \
-  --no-internet-enable \
-  --codesign "$SIGN_IDENTITY" \
-  "$DMG" "$APP"
+# Disk image with the drag-to-Applications layout. create-dmg lays the window out by scripting
+# Finder, which sometimes fails (error -10006): then it is built again without that step.
+make_dmg() {
+  rm -f "$DMG" "$DIST"/rw.*.dmg
+  create-dmg \
+    --volname "Diffboard" \
+    --window-pos 200 120 \
+    --window-size 600 360 \
+    --icon-size 110 \
+    --icon "Diffboard.app" 160 170 \
+    --app-drop-link 440 170 \
+    --hide-extension "Diffboard.app" \
+    --no-internet-enable \
+    --codesign "$SIGN_IDENTITY" \
+    "$@" "$DMG" "$APP"
+}
+make_dmg || { echo "create-dmg failed, retrying without Finder layout"; make_dmg --skip-jenkins; }
 
 # Notarize and staple, so Gatekeeper opens it without a warning, even offline.
 if [ "${SKIP_NOTARIZE:-0}" = 1 ]; then
