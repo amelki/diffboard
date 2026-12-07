@@ -49,12 +49,63 @@ struct DiffLine: Identifiable, Equatable {
         }
         return lines
     }
+
+    var isCode: Bool { kind == .add || kind == .del || kind == .context }
+
+    /// The line without git's +/-/space marker.
+    var body: String { String(text.dropFirst()) }
+
+    /// The tokens of each code line, keyed by line id, ranges relative to `body`. Each hunk is
+    /// tokenized as one block per side (old: context and deleted lines, new: context and added
+    /// lines), so a docstring or a `/* */` comment that spans lines stays colored as a whole.
+    static func tokens(_ lines: [DiffLine], language: Language) -> [Int: [(NSRange, TokenKind)]] {
+        var result: [Int: [(NSRange, TokenKind)]] = [:]
+        var block: [DiffLine] = []
+        func flush() {
+            tokenize(block.filter { $0.kind != .add }, language, into: &result)
+            // The new side goes last, so context lines keep its tokens.
+            tokenize(block.filter { $0.kind != .del }, language, into: &result)
+            block.removeAll()
+        }
+        for line in lines {
+            if line.isCode { block.append(line) } else { flush() }
+        }
+        flush()
+        return result
+    }
+
+    private static func tokenize(_ side: [DiffLine], _ language: Language, into result: inout [Int: [(NSRange, TokenKind)]]) {
+        guard !side.isEmpty else { return }
+        let bodies = side.map(\.body)
+        let lengths = bodies.map { ($0 as NSString).length }
+        var starts: [Int] = []
+        var offset = 0
+        for length in lengths {
+            starts.append(offset)
+            offset += length + 1
+        }
+        var found = Array(repeating: [(NSRange, TokenKind)](), count: side.count)
+        let text = bodies.joined(separator: "\n") as NSString
+        var first = 0
+        language.tokens(in: text, range: NSRange(location: 0, length: text.length)) { range, kind in
+            while first + 1 < starts.count, starts[first + 1] <= range.location { first += 1 }
+            var i = first
+            while i < starts.count, starts[i] < NSMaxRange(range) {
+                let lo = max(range.location, starts[i])
+                let hi = min(NSMaxRange(range), starts[i] + lengths[i])
+                if hi > lo { found[i].append((NSRange(location: lo - starts[i], length: hi - lo), kind)) }
+                i += 1
+            }
+        }
+        for (line, tokens) in zip(side, found) { result[line.id] = tokens }
+    }
 }
 
 struct DiffView: View {
     @Environment(Store.self) private var store
     @State private var raw = ""
     @State private var lines: [DiffLine] = []
+    @State private var tokens: [Int: [(NSRange, TokenKind)]] = [:]
     @State private var loadedID = ""
     @State private var editorStatus = EditorStatus()
 
@@ -84,9 +135,8 @@ struct DiffView: View {
                     let showNew = lines.contains { $0.new != nil }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            let language = Language.forPath(change.path)
                             ForEach(lines) {
-                                DiffLineRow(line: $0, oldWidth: showOld ? gutter : 0, newWidth: showNew ? gutter : 0, language: language)
+                                DiffLineRow(line: $0, oldWidth: showOld ? gutter : 0, newWidth: showNew ? gutter : 0, tokens: tokens[$0.id])
                             }
                         }
                         .padding(.bottom, 12)
@@ -97,8 +147,17 @@ struct DiffView: View {
             .task(id: "\(wt.path)|\(change.id)|\(store.tick)") {
                 let text = await Git.diff(for: change, in: wt.path, base: state.compareBase)
                 if text != raw || loadedID != change.id {
+                    let parsed = DiffLine.parse(text)
+                    var found: [Int: [(NSRange, TokenKind)]] = [:]
+                    if let language = Language.forPath(change.path) {
+                        found = await Task.detached(priority: .userInitiated) {
+                            DiffLine.tokens(parsed, language: language)
+                        }.value
+                    }
+                    guard !Task.isCancelled else { return }
                     raw = text
-                    lines = DiffLine.parse(text)
+                    lines = parsed
+                    tokens = found
                     loadedID = change.id
                 }
             }
@@ -179,16 +238,16 @@ private struct DiffLineRow: View {
     let line: DiffLine
     let oldWidth: CGFloat
     let newWidth: CGFloat
-    let language: Language?
+    let tokens: [(NSRange, TokenKind)]?
 
-    private var isCode: Bool { line.kind == .add || line.kind == .del || line.kind == .context }
+    private var isCode: Bool { line.isCode }
 
     /// The line without git's +/-/space marker, colored when the language is known.
     private var content: Text {
-        let body = String(line.text.dropFirst())
-        let text = body.isEmpty ? " " : body
-        if let language { return Text(language.attributed(text)) }
-        return Text(text)
+        let body = line.body
+        if body.isEmpty { return Text(" ") }
+        if let tokens { return Text(Language.attributed(body, tokens: tokens)) }
+        return Text(body)
     }
 
     var body: some View {
