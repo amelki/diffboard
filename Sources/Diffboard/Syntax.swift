@@ -270,6 +270,30 @@ extension Language {
                 failures += 1
             }
         }
+        // In a diff, a docstring or a block comment that spans lines is one string or comment.
+        let diffs: [(String, String, [(String, TokenKind)])] = [
+            ("a.py", "@@ -1,2 +1,6 @@\n def f():\n+    \"\"\"A dev stack's name.\n+\n+    From a phone, localhost is the phone at 5301.\n+    \"\"\"\n     return None\n",
+             [("    From a phone, localhost is the phone at 5301.", .string), ("    return None", .keyword)]),
+            ("a.ts", "@@ -1,3 +1,3 @@\n /* start\n-  if old 1\n+  if new 2\n */ const x = 1\n",
+             [("  if old 1", .comment), ("  if new 2", .comment)]),
+        ]
+        for (file, diff, expected) in diffs {
+            guard let language = forPath(file) else { continue }
+            let lines = DiffLine.parse(diff)
+            let tokens = DiffLine.tokens(lines, language: language)
+            for (text, kind) in expected {
+                guard let line = lines.first(where: { $0.body == text }) else {
+                    print("FAIL \(language.name) diff: no line \(text)"); failures += 1; continue
+                }
+                // The line's first token (whole line for a string or comment, the keyword otherwise).
+                let first = tokens[line.id]?.first
+                let whole = first.map { $0.0.location <= 4 && NSMaxRange($0.0) == (text as NSString).length } ?? false
+                if first?.1 != kind || (kind != .keyword && !whole) {
+                    print("FAIL \(language.name) diff: \(text) is \(first.map { "\($0.1)" } ?? "uncolored"), expected \(kind)")
+                    failures += 1
+                }
+            }
+        }
         // A big file must stay fast.
         let big = String(repeating: "def f(x):\n    return \"s\" + str(x)  # c\n", count: 10_000) as NSString
         let start = Date()
@@ -279,12 +303,11 @@ extension Language {
                      samples.count, failures, Date().timeIntervalSince(start) * 1000, count))
     }
 
-    /// One line of code, colored in SwiftUI.
-    func attributed(_ text: String) -> AttributedString {
+    /// One line of code, colored in SwiftUI with tokens found beforehand (ranges relative to `text`).
+    static func attributed(_ text: String, tokens: [(NSRange, TokenKind)]) -> AttributedString {
         var result = AttributedString(text)
-        let ns = text as NSString
-        guard ns.length > 0, ns.length < 4000 else { return result }
-        tokens(in: ns, range: NSRange(location: 0, length: ns.length)) { range, kind in
+        guard (text as NSString).length < 4000 else { return result }
+        for (range, kind) in tokens {
             if let r = Range(range, in: result) {
                 result[r].foregroundColor = Color(nsColor: SyntaxTheme.color(kind))
             }
