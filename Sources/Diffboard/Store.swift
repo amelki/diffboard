@@ -12,6 +12,9 @@ final class Store {
     var editsBySession: [String: Set<String>] = [:]
     /// absolute path -> session ids that edited it
     var sessionsByFile: [String: [String]] = [:]
+    /// session id -> the linked worktree it works in, for a session started in a main checkout
+    /// that edits files in one of the repo's worktrees (cd into it, no worktree of the app's own).
+    private var editedWorktree: [String: String] = [:]
 
     var selection: SidebarItem? {
         didSet { if oldValue != selection { selectedFileID = nil } }
@@ -157,6 +160,7 @@ final class Store {
             return Repo(path: path, worktrees: await worktrees, baseRef: await base)
         }
         self.repos = repos.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        updateEditedWorktrees()
     }
 
     // MARK: Refresh
@@ -299,6 +303,34 @@ final class Store {
             editsBySession = bySession
             sessionsByFile = byFile
         }
+        updateEditedWorktrees()
+    }
+
+    /// A session whose folder is a main checkout belongs to the linked worktree of that repo
+    /// where it edited the most files, when it edited more there than in the main checkout.
+    private func updateEditedWorktrees() {
+        var map: [String: String] = [:]
+        for s in sessions where s.worktreePath == nil {
+            guard let files = editsBySession[s.id], !files.isEmpty,
+                  let main = anchoredWorktree(s.cwd), main.isMain,
+                  let repo = repos.first(where: { $0.path == main.repoPath }) else { continue }
+            let linked = repo.worktrees.filter { !$0.isMain }
+            guard !linked.isEmpty else { continue }
+            var counts: [String: Int] = [:]
+            var inMain = 0
+            for f in files {
+                if let wt = linked.filter({ f.hasPrefix($0.path + "/") }).max(by: { $0.path.count < $1.path.count }) {
+                    counts[wt.path, default: 0] += 1
+                } else if f.hasPrefix(main.path + "/") {
+                    inMain += 1
+                }
+            }
+            if let best = counts.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }),
+               best.value > inMain {
+                map[s.id] = best.key
+            }
+        }
+        if map != editedWorktree { editedWorktree = map }
     }
 
     // MARK: Lookups
@@ -325,8 +357,12 @@ final class Store {
 
     /// The worktree a session runs in: the deepest worktree containing its folder.
     func worktree(for session: ClaudeSession) -> Worktree? {
-        let anchor = session.anchorPath
-        return allWorktrees
+        if let path = editedWorktree[session.id], let wt = worktree(path) { return wt }
+        return anchoredWorktree(session.anchorPath)
+    }
+
+    private func anchoredWorktree(_ anchor: String) -> Worktree? {
+        allWorktrees
             .filter { anchor == $0.path || anchor.hasPrefix($0.path + "/") }
             .max { $0.path.count < $1.path.count }
     }
