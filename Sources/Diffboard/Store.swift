@@ -29,6 +29,8 @@ final class Store {
         didSet { UserDefaults.standard.set(changesMode.rawValue, forKey: "changesMode") }
     }
     var quickOpenShown = false
+    /// Set by a diffboard:// link: the editor of that file moves the caret there and takes the focus.
+    var lineJump: LineJump?
     private var browsers: [String: FileBrowser] = [:]
 
     func browser(for worktree: Worktree) -> FileBrowser {

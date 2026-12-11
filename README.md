@@ -29,6 +29,8 @@ and an editor with autosave.
   IntelliJ-style autosave. A file a session changes on disk reloads by itself; nothing you type is
   ever overwritten.
 - **Go to file** (⌘P): fuzzy search across the selected worktree.
+- **`diffboard://` links**: a link opens a file in the editor, ready to type in, so a Claude session
+  that wants you to edit a file can just hand you one (see below).
 - Native, light and fast: SwiftUI, no dependencies, a 2.5 MB app that refreshes the worktree you
   look at every 3 seconds.
 
@@ -51,6 +53,25 @@ cd diffboard
 ```
 
 `./build.sh` alone leaves the app in `build/Diffboard.app`.
+
+## Open a file from a link
+
+```
+diffboard://open?path=/absolute/path/to/file[&line=N]
+```
+
+The path may start with `~` (spaces as `%20`); `line` puts the caret on that line. A file inside one
+of your repositories opens in the main window, selected in *All files*, in the editor. Any other file
+(`~/.claude/CLAUDE.md`, a config file…) opens in a small editor window of its own. Both autosave.
+From a terminal: `open "diffboard://open?path=~/.claude/CLAUDE.md"`.
+
+To have Claude Code sessions hand you these links, add something like this to `~/.claude/CLAUDE.md`:
+
+```markdown
+When you want me to edit or review a local file, give me a clickable Diffboard link instead of
+asking me to open it: [CLAUDE.md](diffboard://open?path=/abs/path/CLAUDE.md&line=12). Absolute
+path (or ~), spaces as %20, line optional. If I ask you to open it, run `open "<that link>"`.
+```
 
 ## How it finds things
 
