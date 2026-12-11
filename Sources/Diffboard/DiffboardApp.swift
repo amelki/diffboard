@@ -8,6 +8,10 @@ struct DiffboardApp: App {
 
     init() {
         // `Diffboard --dump` prints what the app sees and exits, without a window.
+        if CommandLine.arguments.contains("--test-links") {
+            OpenRequest.selfTest()
+            exit(0)
+        }
         if CommandLine.arguments.contains("--test-syntax") {
             Language.selfTest()
             exit(0)
@@ -35,7 +39,10 @@ struct DiffboardApp: App {
             ContentView()
                 .environment(store)
                 .frame(minWidth: 900, idealWidth: 1400, minHeight: 560, idealHeight: 860)
-                .task { await store.start() }
+                .task {
+                    delegate.store = store
+                    await store.start()
+                }
         }
         .defaultSize(width: 1400, height: 860)
         .commands {
@@ -54,7 +61,44 @@ struct DiffboardApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Links that arrive before the window is up (a link that launches the app) wait here.
+    private var pending: [OpenRequest] = []
+    var store: Store? {
+        didSet {
+            guard let store else { return }
+            let requests = pending
+            pending = []
+            for r in requests { Task { @MainActor in await store.open(r) } }
+        }
+    }
+
+    /// diffboard://open?path=… links. The link that launches the app goes the usual way (SwiftUI opens
+    /// the main window, then `application(_:open:)`); once it runs, links come to `handleURLEvent`,
+    /// which keeps SwiftUI from opening another main window for each one.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { if let request = OpenRequest(url: url) { route(request) } }
+    }
+
+    @objc private func handleURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: string), let request = OpenRequest(url: url) else { return }
+        route(request)
+    }
+
+    private func route(_ request: OpenRequest) {
+        MainActor.assumeIsolated {
+            if let store {
+                Task { await store.open(request) }
+            } else {
+                pending.append(request)
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass),
+                                                     andEventID: AEEventID(kAEGetURL))
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         // SwiftUI ignores defaultSize with these split columns: size the window once, then macOS remembers it.

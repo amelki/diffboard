@@ -214,10 +214,11 @@ final class FileEditorModel {
 // MARK: - View
 
 struct FileEditorView: View {
+    @Environment(Store.self) private var store
     @State private var model: FileEditorModel
     let tick: Int
 
-    init(path: String, root: String, tick: Int) {
+    init(path: String, root: String?, tick: Int) {
         _model = State(initialValue: FileEditorModel(path: path, root: root))
         self.tick = tick
     }
@@ -244,7 +245,9 @@ struct FileEditorView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             default:
                 CodeTextView(text: model.text, revision: model.revision, editable: model.isEditable,
-                             language: Language.forPath(model.path)) { model.userEdited($0) }
+                             language: Language.forPath(model.path),
+                             jump: store.lineJump?.path == model.path ? store.lineJump : nil,
+                             onJumped: { if store.lineJump?.path == model.path { store.lineJump = nil } }) { model.userEdited($0) }
             }
         }
         .onChange(of: tick) { model.reloadIfChangedOnDisk() }
@@ -292,6 +295,8 @@ struct CodeTextView: NSViewRepresentable {
     let revision: Int
     let editable: Bool
     let language: Language?
+    var jump: LineJump? = nil
+    var onJumped: () -> Void = {}
     let onEdit: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onEdit: onEdit, language: language) }
@@ -335,6 +340,7 @@ struct CodeTextView: NSViewRepresentable {
         context.coordinator.revision = revision
         context.coordinator.highlightAll(textView)
         ruler.textChanged()
+        context.coordinator.apply(jump, to: textView, done: onJumped)
         return scroll
     }
 
@@ -342,6 +348,7 @@ struct CodeTextView: NSViewRepresentable {
         let textView = scroll.documentView as! NSTextView
         context.coordinator.onEdit = onEdit
         textView.isEditable = editable
+        defer { context.coordinator.apply(jump, to: textView, done: onJumped) }
         // Replace the content only when it came from disk, keeping the caret and scroll position.
         guard context.coordinator.revision != revision else { return }
         context.coordinator.revision = revision
@@ -370,6 +377,48 @@ struct CodeTextView: NSViewRepresentable {
         init(onEdit: @escaping (String) -> Void, language: Language?) {
             self.onEdit = onEdit
             self.language = language
+        }
+
+        private var appliedJump: UUID?
+
+        /// Puts the caret at the start of the line (or of the file), scrolls to it and focuses the
+        /// editor, once the view is in its window.
+        func apply(_ jump: LineJump?, to textView: NSTextView, done: @escaping () -> Void) {
+            guard let jump, jump.id != appliedJump else { return }
+            appliedJump = jump.id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak textView] in
+                guard let textView else { return }
+                let string = textView.string as NSString
+                var location = 0
+                if let line = jump.line {
+                    var current = 1
+                    while current < line, location < string.length {
+                        let next = string.lineRange(for: NSRange(location: location, length: 0))
+                        location = NSMaxRange(next)
+                        current += 1
+                    }
+                    location = min(location, string.length)
+                }
+                let range = NSRange(location: location, length: 0)
+                textView.window?.makeFirstResponder(textView)
+                textView.setSelectedRange(range)
+                if jump.line != nil {
+                    textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+                    // The line a third of the way down, not glued to the bottom edge.
+                    if let layout = textView.layoutManager, let container = textView.textContainer,
+                       let clip = textView.enclosingScrollView?.contentView {
+                        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                        let y = max(0, rect.minY - clip.bounds.height / 3)
+                        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+                        textView.enclosingScrollView?.reflectScrolledClipView(clip)
+                    } else {
+                        textView.scrollRangeToVisible(range)
+                    }
+                    textView.showFindIndicator(for: string.lineRange(for: range))
+                }
+                done()
+            }
         }
 
         func textDidChange(_ notification: Notification) {
