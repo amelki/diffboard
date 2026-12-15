@@ -53,6 +53,7 @@ struct DiffboardApp: App {
                     .keyboardShortcut("p")
                     .disabled(store.selectedWorktree == nil)
             }
+            FindCommands()
         }
         Settings {
             SettingsView().environment(store)

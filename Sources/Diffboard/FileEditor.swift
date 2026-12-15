@@ -520,3 +520,55 @@ final class LineNumberRuler: NSRulerView {
         }
     }
 }
+
+// MARK: - Find
+
+/// Edit > Find for the file editor. SwiftUI's default menus have no Find items, so ⌘F never reached
+/// the text view's find bar: these send the standard text finder actions to it.
+@MainActor
+enum EditorFind {
+    static func perform(_ action: NSTextFinder.Action) {
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        let selector = #selector(NSResponder.performTextFinderAction(_:))
+        // The focused editor first; otherwise the editor in the front window, so ⌘F works after a
+        // click in the sidebar too.
+        if let focused = NSApp.keyWindow?.firstResponder as? NSTextView, focused.usesFindBar {
+            focused.performTextFinderAction(sender)
+            return
+        }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow,
+              let textView = editor(in: window.contentView) else {
+            NSSound.beep()
+            return
+        }
+        window.makeFirstResponder(textView)
+        NSApp.sendAction(selector, to: textView, from: sender)
+    }
+
+    private static func editor(in view: NSView?) -> NSTextView? {
+        guard let view, !view.isHiddenOrHasHiddenAncestor else { return nil }
+        if let textView = view as? NSTextView, textView.usesFindBar { return textView }
+        for sub in view.subviews { if let found = editor(in: sub) { return found } }
+        return nil
+    }
+}
+
+struct FindCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .textEditing) {
+            Menu("Find") {
+                Button("Find…") { EditorFind.perform(.showFindInterface) }
+                    .keyboardShortcut("f")
+                Button("Find and Replace…") { EditorFind.perform(.showReplaceInterface) }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                Button("Find Next") { EditorFind.perform(.nextMatch) }
+                    .keyboardShortcut("g")
+                Button("Find Previous") { EditorFind.perform(.previousMatch) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Use Selection for Find") { EditorFind.perform(.setSearchString) }
+                    .keyboardShortcut("e")
+            }
+        }
+    }
+}

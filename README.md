@@ -26,7 +26,7 @@ and an editor with autosave.
   `origin/main`, or what `main` has not pushed yet.
 - **All files**: browse the whole repo, files ignored by git included (dimmed), and edit any of them.
 - **Diff and editor**: syntax-highlighted diff, or the whole file in an editor with line numbers and
-  IntelliJ-style autosave. A file a session changes on disk reloads by itself; nothing you type is
+  IntelliJ-style autosave, and find / replace (⌘F) with every match highlighted. A file a session changes on disk reloads by itself; nothing you type is
   ever overwritten.
 - **Go to file** (⌘P): fuzzy search across the selected worktree.
 - **`diffboard://` links**: a link opens a file in the editor, ready to type in, so a Claude session
@@ -108,6 +108,9 @@ and a file that is a symlink leading out of its repo is read-only.
 | ⌘1 / ⌘2 | Diff / File |
 | ⌘P | Go to file |
 | ⌘S | Save now (autosave does it anyway) |
+| ⌘F / ⌥⌘F | Find / Find and replace in the open file |
+| ⌘G / ⇧⌘G | Next / previous match |
+| ⌘E | Find the selected text |
 | ⌘R | Refresh everything |
 
 ## Configuration
